@@ -7,15 +7,16 @@ pub const SKILL_MD: &str = r###"---
 name: muxox
 description: >-
   Inspect and control Muxox-managed local development services using Muxox MCP
-  tools list_services, inspect, get_logs, start_service, and stop_service.
-  Use for service status, PIDs, CPU, memory, and GPU, logs, startup failures, crash
-  loops, port conflicts, and unhealthy workers.
+  tools list_services, inspect, get_logs, start_service, stop_service, and
+  send_input. Use for service status, PIDs, CPU, memory, and GPU, logs, startup
+  failures, crash loops, port conflicts, unhealthy workers, and sending stdin to
+  interactive services.
 ---
 
 # Muxox
 
 Use Muxox's embedded MCP server to inspect managed services, read captured
-logs, and start or stop a service by name.
+logs, start or stop a service by name, and send stdin to interactive services.
 
 ## Workflow
 
@@ -33,6 +34,9 @@ logs, and start or stop a service by name.
 6. Call `start_service` or `stop_service` with the exact service name when the
    user asks to start or stop that service. Then call `list_services` again
    and verify with focused logs.
+7. Call `send_input` only for services with `interactive: true` that are
+   running. Confirm via `list_services` first. A trailing newline is appended
+   automatically. Then check `get_logs` for the response when useful.
 
 Read `references/mcp-tools.md` for schemas and `references/setup.md` for setup.
 
@@ -80,8 +84,15 @@ path as the web UI. A service that is not `Starting` or `Running` is left
 unchanged. The call returns as soon as the stop is accepted; status is
 `Stopping` until the process exits.
 
+## `send_input`
+
+Required arguments: exact `service` name and `input` string. Writes one line to
+that service's stdin through the same path as the web UI. The service must have
+`interactive = true` in `muxox.toml` and be running with an open stdin pipe. A
+trailing newline is appended automatically.
+
 Recommended call order: `list_services`, then `inspect` or a focused
-`get_logs`, `start_service`, or `stop_service` call.
+`get_logs`, `start_service`, `stop_service`, or `send_input` call.
 "###;
 
 pub const SETUP_MD: &str = r###"# Muxox MCP setup
@@ -104,12 +115,12 @@ intentional.
 pub const AGENTS_OPENAI_YAML: &str = r###"interface:
   display_name: "Muxox"
   short_description: "Inspect and control Muxox services via MCP"
-  default_prompt: "Use $muxox to inspect service status and resource usage, read logs, and start or stop services with list_services, inspect, get_logs, start_service, and stop_service."
+  default_prompt: "Use $muxox to inspect service status and resource usage, read logs, start or stop services, and send stdin to interactive services with list_services, inspect, get_logs, start_service, stop_service, and send_input."
 dependencies:
   tools:
     - type: "mcp"
       value: "muxox"
-      description: "Muxox Streamable HTTP MCP for service status, logs, and start/stop."
+      description: "Muxox Streamable HTTP MCP for service status, logs, start/stop, and stdin."
       transport: "streamable_http"
       url: "http://127.0.0.1:54321/mcp"
 "###;

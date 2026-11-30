@@ -313,18 +313,10 @@ async fn handle_socket(socket: WebSocket, state: Arc<WebState>) {
                 "stop" => stop_service(idx, &mut app),
                 "stdin" => {
                     let input = input.unwrap_or_default();
-                    if let Some(writer) = app.services[idx].stdin_writer.clone() {
-                        let mut writer_guard = writer.lock().await;
-                        use tokio::io::AsyncWriteExt;
-                        let input_with_newline = format!("{}\n", input);
-                        if let Err(e) = writer_guard.write_all(input_with_newline.as_bytes()).await
-                        {
+                    if let Err(e) = app.services[idx].write_stdin_line(&input).await {
+                        if e.kind() != std::io::ErrorKind::NotConnected {
                             app.services[idx]
                                 .push_log(format!("[ERROR] Failed to write to stdin: {}", e));
-                        }
-                        if let Err(e) = writer_guard.flush().await {
-                            app.services[idx]
-                                .push_log(format!("[ERROR] Failed to flush stdin: {}", e));
                         }
                     }
                 }

@@ -280,11 +280,7 @@ pub(crate) fn handle_key(k: KeyEvent, app: &mut App) {
                 let idx = app.selected;
                 if let Some(writer) = app.services[idx].stdin_writer.clone() {
                     tokio::spawn(async move {
-                        let mut writer_guard = writer.lock().await;
-                        use tokio::io::AsyncWriteExt;
-                        let input_with_newline = format!("{}\n", input);
-                        let _ = writer_guard.write_all(input_with_newline.as_bytes()).await;
-                        let _ = writer_guard.flush().await;
+                        let _ = muxox_core::app::write_stdin_line(&writer, &input).await;
                     });
                 }
                 app.input_mode = false;

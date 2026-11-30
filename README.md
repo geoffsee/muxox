@@ -229,7 +229,7 @@ When muxox starts (in web mode or with `--raw`), it prints the bound URL:
 MCP server listening at http://127.0.0.1:54321/mcp
 ```
 
-Point your MCP client at that URL.  The server advertises five tools:
+Point your MCP client at that URL.  The server advertises six tools:
 
 | Tool | Description |
 |------|-------------|
@@ -238,6 +238,7 @@ Point your MCP client at that URL.  The server advertises five tools:
 | `get_logs`      | Returns recent log lines for one service.  Arguments: `service` (required), `tail` (default 200, max 5000), `grep` (optional substring filter). |
 | `start_service` | Starts one service by name.  Argument: `service` (required).  No-op when that service is already starting or running. |
 | `stop_service`  | Stops one service by name.  Argument: `service` (required).  No-op unless that service is starting or running. |
+| `send_input`    | Writes one line to an interactive service's stdin.  Arguments: `service` (required), `input` (required).  Requires `interactive = true` and a running process with an open stdin pipe.  A trailing newline is appended. |
 
 The MCP server is **not** started in `--tui` mode (the TUI uses single-thread
 state that can't be shared with the HTTP server).  Use the default web mode or

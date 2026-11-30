@@ -155,6 +155,38 @@ mod tests {
         child.kill().await.ok();
     }
 
+    #[tokio::test]
+    async fn write_stdin_line_appends_newline() {
+        let mut app = test_app(&["svc"]);
+        let mut child = tokio::process::Command::new("cat")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let mut stdout = child.stdout.take().unwrap();
+        apply_msg(
+            &mut app,
+            AppMsg::StdinWriterReady(0, Arc::new(Mutex::new(stdin))),
+        );
+
+        app.services[0].write_stdin_line("ping").await.unwrap();
+        app.services[0].stdin_writer = None;
+
+        let mut buf = String::new();
+        use tokio::io::AsyncReadExt;
+        stdout.read_to_string(&mut buf).await.unwrap();
+        assert_eq!(buf, "ping\n");
+        let _ = child.wait().await;
+    }
+
+    #[tokio::test]
+    async fn write_stdin_line_errors_when_unavailable() {
+        let app = test_app(&["svc"]);
+        let err = app.services[0].write_stdin_line("x").await.unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::NotConnected);
+    }
+
     // --- apply_msg: AbortedAll ---
 
     #[test]

@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::process::{Child, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::{ChildStdin, Command as AsyncCommand};
 use tokio::sync::{Mutex, mpsc};
 use tokio::task;
@@ -67,6 +67,27 @@ impl ServiceState {
         }
         self.log.push_back(line.into());
     }
+
+    /// Write `input` plus a trailing newline to this service's stdin pipe.
+    ///
+    /// Returns [`std::io::ErrorKind::NotConnected`] when no stdin writer is
+    /// available (service not interactive, or not currently running).
+    pub async fn write_stdin_line(&self, input: &str) -> std::io::Result<()> {
+        let writer = self.stdin_writer.as_ref().ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::NotConnected, "stdin is not available")
+        })?;
+        write_stdin_line(writer, input).await
+    }
+}
+
+/// Write `input` plus a trailing newline to a child stdin handle.
+pub async fn write_stdin_line(
+    writer: &Arc<Mutex<ChildStdin>>,
+    input: &str,
+) -> std::io::Result<()> {
+    let mut guard = writer.lock().await;
+    guard.write_all(format!("{input}\n").as_bytes()).await?;
+    guard.flush().await
 }
 
 pub struct App {

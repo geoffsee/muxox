@@ -6,8 +6,8 @@
 //!
 //! Speaks JSON-RPC 2.0 over the MCP Streamable HTTP transport (POST-only,
 //! single JSON response).  Exposes a small set of tools that let MCP-aware
-//! agents inspect muxox-managed services, read their captured logs, and start
-//! or stop a service by name.
+//! agents inspect muxox-managed services, read their captured logs, start or
+//! stop a service by name, and send stdin to interactive services.
 
 use crate::resources::{self, Resources};
 use anyhow::Result;
@@ -158,7 +158,7 @@ fn handle_initialize(params: &Value) -> Value {
             "name": "muxox",
             "version": env!("CARGO_PKG_VERSION"),
         },
-        "instructions": "Use `list_services` to discover managed services, `inspect` for one service's status, command, and resource usage, `get_logs` to retrieve captured stdout/stderr, and `start_service` or `stop_service` to start or stop one service by name.",
+        "instructions": "Use `list_services` to discover managed services, `inspect` for one service's status, command, and resource usage, `get_logs` to retrieve captured stdout/stderr, `start_service` or `stop_service` to start or stop one service by name, and `send_input` to write a line to an interactive service's stdin.",
     })
 }
 
@@ -243,6 +243,25 @@ fn handle_tools_list() -> Value {
                     "required": ["service"],
                     "additionalProperties": false
                 }
+            },
+            {
+                "name": "send_input",
+                "description": "Write one line to an interactive service's stdin, using the same path as the web UI. The service must have interactive = true in muxox.toml and be running with an open stdin pipe. A trailing newline is appended automatically.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "service": {
+                            "type": "string",
+                            "description": "Service name as defined in muxox.toml."
+                        },
+                        "input": {
+                            "type": "string",
+                            "description": "Text to write to stdin. A trailing newline is appended."
+                        }
+                    },
+                    "required": ["service", "input"],
+                    "additionalProperties": false
+                }
             }
         ]
     })
@@ -264,6 +283,7 @@ async fn handle_tools_call(
         "get_logs" => get_logs_tool(args, state).await,
         "start_service" => service_action_tool(args, state, ServiceAction::Start).await,
         "stop_service" => service_action_tool(args, state, ServiceAction::Stop).await,
+        "send_input" => send_input_tool(args, state).await,
         other => Err(JsonRpcError::invalid_params(format!(
             "unknown tool: {other}"
         ))),
@@ -434,6 +454,52 @@ enum ServiceAction {
 }
 
 /// Start or stop one service by name via [`app::start_service`] / [`app::stop_service`].
+async fn send_input_tool(
+    args: Value,
+    state: &McpState,
+) -> std::result::Result<Value, JsonRpcError> {
+    let service_name = require_service_name(&args)?;
+    let input = args
+        .get("input")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| JsonRpcError::invalid_params("missing 'input' argument"))?
+        .to_string();
+
+    let app = state.app.lock().await;
+    let idx = find_service(&app, &service_name)?;
+    let svc = &app.services[idx];
+
+    if !svc.cfg.interactive {
+        return Err(JsonRpcError::invalid_params(format!(
+            "{service_name} is not interactive; set interactive = true in muxox.toml"
+        )));
+    }
+
+    // Clone the writer handle so we can release the app lock before I/O.
+    let writer = svc.stdin_writer.clone().ok_or_else(|| {
+        JsonRpcError::invalid_params(format!(
+            "{service_name} has no open stdin (is it running?)"
+        ))
+    })?;
+    drop(app);
+
+    app::write_stdin_line(&writer, &input).await.map_err(|e| {
+        JsonRpcError::invalid_params(format!("failed to write stdin to {service_name}: {e}"))
+    })?;
+
+    let bytes = input.len();
+    Ok(json!({
+        "content": [{
+            "type": "text",
+            "text": format!("{service_name}: sent {bytes} bytes")
+        }],
+        "structuredContent": {
+            "service": service_name,
+            "bytes": bytes,
+        },
+    }))
+}
+
 async fn service_action_tool(
     args: Value,
     state: &McpState,
@@ -583,6 +649,7 @@ mod tests {
         assert!(names.contains(&"get_logs"));
         assert!(names.contains(&"start_service"));
         assert!(names.contains(&"stop_service"));
+        assert!(names.contains(&"send_input"));
     }
 
     #[tokio::test]
@@ -989,6 +1056,102 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(result["structuredContent"]["service"]["name"], "alpha");
+    }
+
+    #[tokio::test]
+    async fn send_input_tool_writes_line_to_stdin() {
+        let mut child = tokio::process::Command::new("cat")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let mut stdout = child.stdout.take().unwrap();
+
+        let app = make_app(vec![("repl", vec![])]);
+        {
+            let mut guard = app.lock().await;
+            guard.services[0].cfg.interactive = true;
+            guard.services[0].stdin_writer = Some(Arc::new(Mutex::new(stdin)));
+        }
+        let state = test_state(app);
+
+        let result = send_input_tool(json!({ "service": "repl", "input": "hello" }), &state)
+            .await
+            .unwrap();
+        assert_eq!(result["structuredContent"]["service"], "repl");
+        assert_eq!(result["structuredContent"]["bytes"], 5);
+        assert_eq!(result["content"][0]["text"], "repl: sent 5 bytes");
+
+        // Close stdin so cat exits, then read what it echoed.
+        {
+            let mut guard = state.app.lock().await;
+            guard.services[0].stdin_writer = None;
+        }
+        let mut buf = String::new();
+        use tokio::io::AsyncReadExt;
+        stdout.read_to_string(&mut buf).await.unwrap();
+        assert_eq!(buf, "hello\n");
+        let _ = child.wait().await;
+    }
+
+    #[tokio::test]
+    async fn send_input_tool_rejects_non_interactive() {
+        let app = make_app(vec![("batch", vec![])]);
+        let state = test_state(app);
+        let err = send_input_tool(json!({ "service": "batch", "input": "x" }), &state)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, -32602);
+        assert!(err.message.contains("not interactive"));
+    }
+
+    #[tokio::test]
+    async fn send_input_tool_rejects_missing_stdin_writer() {
+        let app = make_app(vec![("repl", vec![])]);
+        app.lock().await.services[0].cfg.interactive = true;
+        let state = test_state(app);
+        let err = send_input_tool(json!({ "service": "repl", "input": "x" }), &state)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, -32602);
+        assert!(err.message.contains("no open stdin"));
+    }
+
+    #[tokio::test]
+    async fn send_input_tool_missing_args_and_unknown_service_error() {
+        let app = make_app(vec![("repl", vec![])]);
+        let state = test_state(app);
+
+        let no_input = send_input_tool(json!({ "service": "repl" }), &state)
+            .await
+            .unwrap_err();
+        assert_eq!(no_input.code, -32602);
+        assert!(no_input.message.contains("input"));
+
+        let no_service = send_input_tool(json!({ "input": "x" }), &state)
+            .await
+            .unwrap_err();
+        assert_eq!(no_service.code, -32602);
+
+        let missing = send_input_tool(json!({ "service": "nope", "input": "x" }), &state)
+            .await
+            .unwrap_err();
+        assert_eq!(missing.code, -32602);
+        assert!(missing.message.contains("nope"));
+    }
+
+    #[tokio::test]
+    async fn handle_tools_call_dispatches_send_input() {
+        let app = make_app(vec![("batch", vec![])]);
+        let state = test_state(app);
+        let err = handle_tools_call(
+            json!({ "name": "send_input", "arguments": { "service": "batch", "input": "x" } }),
+            &state,
+        )
+        .await
+        .unwrap_err();
+        assert!(err.message.contains("not interactive"));
     }
 
     #[tokio::test]

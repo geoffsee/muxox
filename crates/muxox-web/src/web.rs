@@ -313,11 +313,11 @@ async fn handle_socket(socket: WebSocket, state: Arc<WebState>) {
                 "stop" => stop_service(idx, &mut app),
                 "stdin" => {
                     let input = input.unwrap_or_default();
-                    if let Err(e) = app.services[idx].write_stdin_line(&input).await {
-                        if e.kind() != std::io::ErrorKind::NotConnected {
-                            app.services[idx]
-                                .push_log(format!("[ERROR] Failed to write to stdin: {}", e));
-                        }
+                    if let Err(e) = app.services[idx].write_stdin_line(&input).await
+                        && e.kind() != std::io::ErrorKind::NotConnected
+                    {
+                        app.services[idx]
+                            .push_log(format!("[ERROR] Failed to write to stdin: {}", e));
                     }
                 }
                 _ => {}

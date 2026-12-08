@@ -477,9 +477,7 @@ async fn send_input_tool(
 
     // Clone the writer handle so we can release the app lock before I/O.
     let writer = svc.stdin_writer.clone().ok_or_else(|| {
-        JsonRpcError::invalid_params(format!(
-            "{service_name} has no open stdin (is it running?)"
-        ))
+        JsonRpcError::invalid_params(format!("{service_name} has no open stdin (is it running?)"))
     })?;
     drop(app);
 

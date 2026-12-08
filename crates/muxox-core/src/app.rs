@@ -81,10 +81,7 @@ impl ServiceState {
 }
 
 /// Write `input` plus a trailing newline to a child stdin handle.
-pub async fn write_stdin_line(
-    writer: &Arc<Mutex<ChildStdin>>,
-    input: &str,
-) -> std::io::Result<()> {
+pub async fn write_stdin_line(writer: &Arc<Mutex<ChildStdin>>, input: &str) -> std::io::Result<()> {
     let mut guard = writer.lock().await;
     guard.write_all(format!("{input}\n").as_bytes()).await?;
     guard.flush().await
